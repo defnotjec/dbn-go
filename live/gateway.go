@@ -164,6 +164,14 @@ type SubscriptionRequestMsg struct {
 	Symbols  []string  // key: symbols (comma separated)
 	Start    time.Time // key: time (nanoseconds since epoch)
 	Snapshot bool      // key: snapshot (int)
+	// IsLast signals to the gateway that no further subscribe requests
+	// will follow this one — i.e., the subscription set is complete and
+	// streaming can commit. Mirrors the `is_last` field that
+	// databento-python's `SubscriptionRequest` always emits (see
+	// databento/live/gateway.py:136 `is_last: int = 1`). When false,
+	// is_last is omitted from the wire (gateway treats subscribe as
+	// part of an ongoing batch).
+	IsLast bool
 }
 
 // Encode converts SubscriptionRequestMsg to its line protocol representation.
@@ -185,6 +193,9 @@ func (m *SubscriptionRequestMsg) Encode() []byte {
 		}
 		b = append(b, symbol...)
 		isFirst = false
+	}
+	if m.IsLast {
+		b = append(b, "|is_last=1"...)
 	}
 	b = append(b, '\n')
 	return b
