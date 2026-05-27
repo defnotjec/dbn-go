@@ -37,24 +37,27 @@ var _ = Describe("DbnLive", func() {
 	})
 
 	Context("AuthenticationRequestMsg.Encode", func() {
-		It("should encode only required fields and client when all defaults", func() {
+		It("should encode always-emit fields and client when all defaults (fork: matches databento-python wire)", func() {
 			msg := AuthenticationRequestMsg{
 				Auth:    "my-auth",
 				Dataset: "XNAS.ITCH",
 				Client:  "test-client",
 			}
 			encoded := string(msg.Encode())
-			Expect(encoded).To(Equal("auth=my-auth|dataset=XNAS.ITCH|client=test-client\n"))
+			// Fork patch: encoding=dbn and ts_out=0 always emit to mirror
+			// databento-python's wire bytes byte-for-byte. Field order
+			// matches Python's dataclass: auth, dataset, encoding, ts_out, client.
+			Expect(encoded).To(Equal("auth=my-auth|dataset=XNAS.ITCH|encoding=dbn|ts_out=0|client=test-client\n"))
 		})
 
-		It("should omit encoding when dbn (default)", func() {
+		It("should always emit encoding (fork patch: even at dbn default)", func() {
 			msg := AuthenticationRequestMsg{
 				Auth:     "a",
 				Dataset:  "d",
 				Client:   "c",
 				Encoding: dbn.Encoding_Dbn,
 			}
-			Expect(string(msg.Encode())).ToNot(ContainSubstring("encoding="))
+			Expect(string(msg.Encode())).To(ContainSubstring("|encoding=dbn"))
 		})
 
 		It("should include encoding when non-default", func() {
@@ -92,14 +95,16 @@ var _ = Describe("DbnLive", func() {
 			Expect(encoded).To(ContainSubstring("|pretty_ts=1"))
 		})
 
-		It("should omit boolean flags when false", func() {
+		It("should omit pretty flags when false (fork: ts_out always emits as 0/1)", func() {
 			msg := AuthenticationRequestMsg{
 				Auth:    "a",
 				Dataset: "d",
 				Client:  "c",
 			}
 			encoded := string(msg.Encode())
-			Expect(encoded).ToNot(ContainSubstring("ts_out"))
+			// Fork patch: ts_out=0 ALWAYS emits (matches Python). Only
+			// pretty_px / pretty_ts omit when false.
+			Expect(encoded).To(ContainSubstring("|ts_out=0"))
 			Expect(encoded).ToNot(ContainSubstring("pretty_px"))
 			Expect(encoded).ToNot(ContainSubstring("pretty_ts"))
 		})
@@ -157,7 +162,9 @@ var _ = Describe("DbnLive", func() {
 				SlowReaderBehavior: dbn.SlowReaderBehavior_Skip,
 			}
 			encoded := string(msg.Encode())
-			Expect(encoded).To(HavePrefix("auth=my-auth|dataset=GLBX.MDP3|client=my-client"))
+			// Fork field order: auth, dataset, encoding, compression, ts_out,
+			// pretty_px, pretty_ts, heartbeat_interval_s, client, slow_reader_behavior.
+			Expect(encoded).To(HavePrefix("auth=my-auth|dataset=GLBX.MDP3|encoding=json"))
 			Expect(encoded).To(ContainSubstring("|encoding=json"))
 			Expect(encoded).To(ContainSubstring("|compression=zstd"))
 			Expect(encoded).To(ContainSubstring("|ts_out=1"))

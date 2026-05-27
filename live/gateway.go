@@ -123,21 +123,41 @@ const defaultGatewayCompression = dbn.Compress_None
 const defaultGatewaySlowReaderBehavior = dbn.SlowReaderBehavior_Warn
 
 // Encode converts AuthenticationRequestMsg to its line protocol representation.
+//
+// Field-order + always-emit choices below mirror databento-python's
+// AuthenticationRequest serialization (databento/live/gateway.py:65-72
+// __str__ with field order auth, dataset, encoding, details, ts_out,
+// heartbeat_interval_s, client; ALL non-None fields emit). Upstream
+// dbn-go omitted encoding/ts_out when they matched its struct's Go
+// zero-value defaults, producing different wire bytes than Python for
+// otherwise-identical configs. The Databento Live gateway has been
+// observed to behave differently against the two wire forms on the
+// Railway egress path (4-corner matrix testing 2026-05-27 — see
+// the fork's parent issue at bkochuba/sg-tas#95). This Encode always
+// emits encoding and ts_out so the wire matches Python byte-for-byte.
 func (m *AuthenticationRequestMsg) Encode() []byte {
-	b := fmt.Appendf(nil, "auth=%s|dataset=%s|client=%s",
-		m.Auth, m.Dataset, m.Client)
-	if m.Encoding != defaultGatewayEncoding {
-		if str := m.Encoding.String(); str != "" {
-			b = fmt.Appendf(b, "|encoding=%s", str)
-		}
+	// Field order matches databento-python's dataclass declaration order:
+	// auth, dataset, encoding, ts_out, client (heartbeat_interval_s
+	// inserted in its dataclass position; client last).
+	b := fmt.Appendf(nil, "auth=%s|dataset=%s", m.Auth, m.Dataset)
+	// Always emit encoding (Python sends `encoding=dbn` even at default).
+	encStr := m.Encoding.String()
+	if encStr == "" {
+		encStr = defaultGatewayEncoding.String()
 	}
+	b = fmt.Appendf(b, "|encoding=%s", encStr)
+	// Compression remains opt-in (Python's dataclass has no compression
+	// field). Only emit if non-default.
 	if m.Compression != defaultGatewayCompression {
 		if str := m.Compression.String(); str != "" {
 			b = fmt.Appendf(b, "|compression=%s", str)
 		}
 	}
+	// Always emit ts_out (Python sends `ts_out=0` even at default).
 	if m.TsOut {
 		b = fmt.Appendf(b, "|ts_out=1")
+	} else {
+		b = fmt.Appendf(b, "|ts_out=0")
 	}
 	if m.PrettyPx {
 		b = fmt.Appendf(b, "|pretty_px=1")
@@ -148,6 +168,7 @@ func (m *AuthenticationRequestMsg) Encode() []byte {
 	if m.HeartbeatIntervalS != 0 {
 		b = fmt.Appendf(b, "|heartbeat_interval_s=%d", m.HeartbeatIntervalS)
 	}
+	b = fmt.Appendf(b, "|client=%s", m.Client)
 	if m.SlowReaderBehavior != defaultGatewaySlowReaderBehavior {
 		if str := m.SlowReaderBehavior.String(); str != "" {
 			b = fmt.Appendf(b, "|slow_reader_behavior=%s", str)
@@ -175,14 +196,18 @@ type SubscriptionRequestMsg struct {
 }
 
 // Encode converts SubscriptionRequestMsg to its line protocol representation.
+//
+// Always emits snapshot (0 or 1) and is_last (0 or 1) so the wire
+// matches databento-python's SubscriptionRequest serialization
+// (databento/live/gateway.py:130-136 — `snapshot: int = 0`,
+// `is_last: int = 1`; both emit as int defaults via __str__).
+// Upstream dbn-go omitted snapshot when false; this caused a wire
+// divergence from Python that may matter to the gateway.
 func (m *SubscriptionRequestMsg) Encode() []byte {
 	b := fmt.Appendf(nil, "schema=%s|stype_in=%s", m.Schema, m.StypeIn.String())
 
 	if !m.Start.IsZero() {
 		b = fmt.Appendf(b, "|start=%d", m.Start.UnixNano())
-	}
-	if m.Snapshot {
-		b = append(b, "|snapshot=1"...)
 	}
 
 	b = append(b, "|symbols="...)
@@ -194,8 +219,17 @@ func (m *SubscriptionRequestMsg) Encode() []byte {
 		b = append(b, symbol...)
 		isFirst = false
 	}
+	// Always emit snapshot (Python sends snapshot=0 even at default).
+	if m.Snapshot {
+		b = append(b, "|snapshot=1"...)
+	} else {
+		b = append(b, "|snapshot=0"...)
+	}
+	// Always emit is_last (Python's int default is 1, always serialized).
 	if m.IsLast {
 		b = append(b, "|is_last=1"...)
+	} else {
+		b = append(b, "|is_last=0"...)
 	}
 	b = append(b, '\n')
 	return b
